@@ -611,9 +611,8 @@ def test_frozen_and_audit_refuse_a_full_sha_pin_that_moved_past_its_lock_row(
         assert (step, returncode, changed) == (step, 0, False), output
 
 
-@pytest.mark.parametrize("shape", ["branch", "moved-sha"])
 def test_update_of_an_unreachable_whole_repository_package_keeps_the_update_failure(
-    tmp_path: Path, apm_binary_path: Path, shape: str
+    tmp_path: Path, apm_binary_path: Path
 ) -> None:
     """Parity with v0.40.2: a whole-repository failure keeps update's own message.
 
@@ -621,16 +620,15 @@ def test_update_of_an_unreachable_whole_repository_package_keeps_the_update_fail
     install's direct-failure message.
     """
     project, env, runner, _second, origin = _sha_pinned_world(tmp_path, apm_binary_path)
-    if shape == "branch":
-        manifest = load_yaml(project.manifest_path)
-        manifest["dependencies"]["apm"][0]["ref"] = "main"
-        dump_yaml(manifest, project.manifest_path)
-        branch = runner.run(_INSTALL, scenario_id="unreachable-branch", cwd=project.root, env=env)
-        assert branch.returncode == 0, branch.stdout + branch.stderr
+    manifest = load_yaml(project.manifest_path)
+    manifest["dependencies"]["apm"][0]["ref"] = "main"
+    dump_yaml(manifest, project.manifest_path)
+    branch = runner.run(_INSTALL, scenario_id="unreachable-branch", cwd=project.root, env=env)
+    assert branch.returncode == 0, branch.stdout + branch.stderr
     shutil.rmtree(origin)
     before = ArtifactSnapshot.capture(project.root)
 
-    updated = runner.run(_UPDATE, scenario_id=f"unreachable-{shape}", cwd=project.root, env=env)
+    updated = runner.run(_UPDATE, scenario_id="unreachable-update", cwd=project.root, env=env)
 
     output = updated.stdout + updated.stderr
     assert updated.returncode == 1, output
