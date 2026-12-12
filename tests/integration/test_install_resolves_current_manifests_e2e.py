@@ -537,14 +537,14 @@ def _sha_pinned_world(tmp_path: Path, apm_binary_path: Path):
     manifest = load_yaml(project.manifest_path)
     manifest["dependencies"]["apm"][0]["ref"] = second.sha
     dump_yaml(manifest, project.manifest_path)
-    return project, env, runner, second
+    return project, env, runner, second, solo.origin
 
 
 def test_update_moves_a_full_sha_pin_to_the_commit_apm_yml_now_names(
     tmp_path: Path, apm_binary_path: Path
 ) -> None:
     """#5895 contract: a full-SHA pin that differs from its lock row is re-read on update."""
-    project, env, runner, second = _sha_pinned_world(tmp_path, apm_binary_path)
+    project, env, runner, second, _origin = _sha_pinned_world(tmp_path, apm_binary_path)
 
     updated = runner.run(_UPDATE, scenario_id="pinned-update", cwd=project.root, env=env)
     assert updated.returncode == 0, updated.stdout + updated.stderr
@@ -576,7 +576,7 @@ def test_frozen_and_audit_refuse_a_full_sha_pin_that_moved_past_its_lock_row(
     Neither re-resolves silently, and the remedy each one prints converges the
     project on the new pin.
     """
-    project, env, runner, second = _sha_pinned_world(tmp_path, apm_binary_path)
+    project, env, runner, second, _origin = _sha_pinned_world(tmp_path, apm_binary_path)
     before = ArtifactSnapshot.capture(project.root)
 
     frozen = runner.run(
@@ -609,3 +609,32 @@ def test_frozen_and_audit_refuse_a_full_sha_pin_that_moved_past_its_lock_row(
     assert "solo at the second pin" in deployed.read_text(encoding="utf-8")
     for step, returncode, changed, output in _converged_runs(runner, project, env, remedy):
         assert (step, returncode, changed) == (step, 0, False), output
+
+
+@pytest.mark.parametrize("shape", ["branch", "moved-sha"])
+def test_update_of_an_unreachable_whole_repository_package_keeps_the_update_failure(
+    tmp_path: Path, apm_binary_path: Path, shape: str
+) -> None:
+    """Parity with v0.40.2: a whole-repository failure keeps update's own message.
+
+    Only the virtual-subdirectory failures #5895 moved into resolution take
+    install's direct-failure message.
+    """
+    project, env, runner, _second, origin = _sha_pinned_world(tmp_path, apm_binary_path)
+    if shape == "branch":
+        manifest = load_yaml(project.manifest_path)
+        manifest["dependencies"]["apm"][0]["ref"] = "main"
+        dump_yaml(manifest, project.manifest_path)
+        branch = runner.run(_INSTALL, scenario_id="unreachable-branch", cwd=project.root, env=env)
+        assert branch.returncode == 0, branch.stdout + branch.stderr
+    shutil.rmtree(origin)
+    before = ArtifactSnapshot.capture(project.root)
+
+    updated = runner.run(_UPDATE, scenario_id=f"unreachable-{shape}", cwd=project.root, env=env)
+
+    output = updated.stdout + updated.stderr
+    assert updated.returncode == 1, output
+    lines = [line.strip() for line in output.splitlines()]
+    assert "[x] One or more dependencies failed to resolve; nothing was changed." in lines, output
+    assert "failed validation" not in output, output
+    assert_unchanged(before, ArtifactSnapshot.capture(project.root))
